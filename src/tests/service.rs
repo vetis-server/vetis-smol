@@ -1,5 +1,5 @@
 use crate::{
-    hook::{HandlerFn, HandlerHook},
+    hook::{HandlerFn, HandlerHookConfig},
     host::Host,
     service::quic::HttpService,
 };
@@ -10,7 +10,7 @@ use macro_rules_attribute::apply;
 use smol_macros::test;
 use std::{net::SocketAddr, sync::Arc};
 use vetis::{VetisHosts, errors::RuntimeError, host::HostConfig};
-use vetis_matchers::request::{PathMatcher, PathMatcherConfig};
+use vetis_matchers::request::PathMatcherConfig;
 
 async fn create_service(
     handler: HandlerFn,

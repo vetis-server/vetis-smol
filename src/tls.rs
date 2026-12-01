@@ -11,6 +11,7 @@ use std::{
 use vetis::{
     Str, VetisHosts,
     errors::{StartupError, VetisError},
+    host::Host as _,
     security::Alpn,
 };
 
@@ -36,7 +37,7 @@ impl TlsConfigResolver {
 
                 let builder = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
                     .with_protocol_versions(rustls::ALL_VERSIONS)
-                    .map_err(|e| VetisError::Startup(StartupError::Tls(e.to_compact_string())))?;
+                    .map_err(|e| VetisError::startup(StartupError::Tls(e.to_compact_string())))?;
 
                 let cert = tls.cert();
                 let key = tls.key();

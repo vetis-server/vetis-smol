@@ -1,14 +1,21 @@
-use crate::{VetisHosts, tls::TlsFactory, worker::udp::UdpWorker};
+use crate::{VetisHosts, host::Host, service::quic::HttpService, tls::TlsConfigResolver};
+use bytes::Bytes;
 use compact_str::ToCompactString;
-use crossfire::{
-    MAsyncRx, MAsyncTx,
-    mpmc::{self, Array},
-};
 use futures_lite::StreamExt;
-use futures_util::{FutureExt, stream::FuturesUnordered};
-use h3_quinn::quinn::{self, crypto::rustls::QuicServerConfig};
+use futures_util::FutureExt;
+use h3::{
+    ext::Protocol,
+    server::{self, RequestStream},
+};
+use h3_quinn::{
+    Connection as QuinnConnection,
+    quinn::{self, crypto::rustls::QuicServerConfig},
+};
+use http::{Method, Request};
+use hyper::service::Service as _;
+use hyper_body_utils::HttpBody;
 use papaya::HashMap;
-use quinn::{Connection, Endpoint, EndpointConfig, default_runtime};
+use quinn::{Endpoint, EndpointConfig, default_runtime};
 use smol::Task;
 use std::{
     hash::Hash,
@@ -16,7 +23,7 @@ use std::{
     sync::Arc,
 };
 use vetis::{
-    LogSender, VetisResult, error,
+    LogSender, VetisResult, debug, error,
     errors::{ListenerError, StartupError, VetisError},
     info,
     listener::ListenerConfig,
@@ -25,10 +32,11 @@ use vetis::{
 /// UDP listener
 pub struct UdpListener {
     config: ListenerConfig,
-    signal: Option<see::sync::Sender<bool>>,
     inner: Option<UdpSocket>,
     logger: Option<Logger<LogSender>>,
     handle: Option<Task<VetisResult<()>>>,
+    connections: Arc<HashMap<SocketAddr, Task<VetisResult<()>>>>,
+    signal: Option<see::sync::Sender<bool>>,
 }
 
 impl Hash for UdpListener {
@@ -55,7 +63,7 @@ impl PartialEq for UdpListener {
 
     fn ne(&self, other: &Self) -> bool {
         self.config.port() != other.config.port()
-            || self
+            && self
                 .config
                 .interface()
                 != other
@@ -77,16 +85,17 @@ impl UdpListener {
     pub fn new(config: ListenerConfig) -> Self {
         Self {
             config,
-            hosts: VetisHosts::new(HashMap::new()),
             signal: None,
             inner: None,
             logger: None,
             handle: None,
+            connections: HashMap::new().into(),
         }
     }
 }
 
 impl vetis::listener::Listener for UdpListener {
+    type RuntimeHost = Host;
     type Logger = Logger<LogSender>;
 
     fn logger(&mut self, logger: Self::Logger) {
@@ -125,7 +134,7 @@ impl vetis::listener::Listener for UdpListener {
         &self.config
     }
 
-    async fn listen(&mut self) -> VetisResult<()> {
+    async fn listen(&mut self, hosts: VetisHosts<Self::RuntimeHost>) -> VetisResult<()> {
         info!(&self.logger, "UDP listener started...");
         let socket = if let Some(socket) = self.inner.take() {
             socket
@@ -139,12 +148,11 @@ impl vetis::listener::Listener for UdpListener {
             UdpSocket::bind(addr).map_err(|e| VetisError::bind(e.to_compact_string()))?
         };
 
-        let (shut_sender, shut_recv) = see::sync::channel(false);
-        let shut_signal = shut_recv.clone();
         let logger = self.logger.clone();
 
-        let tls_config = TlsFactory::create_tls_config(self.hosts.clone()).await?;
-        let quic_config = QuicServerConfig::try_from(tls_config)
+        let tls_config = TlsConfigResolver::create_tls_config(hosts.clone())?;
+
+        let quic_config = QuicServerConfig::try_from()
             .map_err(|e| VetisError::Startup(StartupError::Tls(e.to_compact_string())))?;
         let server_config = quinn::ServerConfig::with_crypto(Arc::new(quic_config));
 
@@ -155,20 +163,49 @@ impl vetis::listener::Listener for UdpListener {
             Endpoint::new(EndpointConfig::default(), Some(server_config), socket, runtime)
                 .map_err(|e| VetisError::bind(e.to_compact_string()))?;
 
-        let mut dispatcher =
-            ConnectionDispatcher::new(listener, self.config.clone(), self.logger.clone());
-        let handle = smol::spawn(async move {
-            futures_util::select! {
-                _ = shut_signal.changed().fuse() => {
-                    info!(logger, "Stopping listener...");
-                    dispatcher.stop().await
-                }
-                res = dispatcher.run().fuse() => res
-            }
-        });
+        while let Some(new_conn) = listener
+            .accept()
+            .await
+        {
+            let udp_stream = new_conn
+                .await
+                .map_err(|e| VetisError::udp(e.to_compact_string()))?;
 
-        self.signal = Some(shut_sender);
-        self.handle = Some(handle);
+            let client_addr = udp_stream.remote_address();
+            let service = HttpService::new(hosts.clone(), client_addr, self.logger.clone());
+            let logger = logger.clone();
+            let conns = self
+                .connections
+                .clone();
+
+            let (shut_send, _) = see::sync::channel(false);
+            let mut shut_signal = shut_send.subscribe();
+            let handle = smol::spawn(async move {
+                let builder = Builder::new()
+                    .enable_datagram(true)
+                    .enable_extended_connect(true)
+                    .enable_webtransport(true)
+                    .max_webtransport_sessions(1);
+                futures_util::select! {
+                    _ = shut_signal.changed().fuse() => {
+                        info!(&logger, "Closing connection {}...", &client_addr);
+                        Ok(())
+                    }
+                    res = builder.serve_connection(udp_stream, service, logger.clone()).fuse() => {
+                        conns.pin().remove(&client_addr);
+                        res.map_err(|e| VetisError::tls(e.to_compact_string()))
+                    }
+                }
+            });
+
+            self.connections
+                .pin()
+                .insert(client_addr, handle);
+        }
+
+        listener
+            .wait_idle()
+            .await;
 
         Ok(())
     }
@@ -189,122 +226,176 @@ impl vetis::listener::Listener for UdpListener {
     }
 }
 
-struct ConnectionDispatcher {
-    listener: quinn::Endpoint,
-    signal: Option<see::sync::Sender<bool>>,
-    config: ListenerConfig,
-    logger: Option<Logger<LogSender>>,
-    workers: FuturesUnordered<Task<VetisResult<()>>>,
-    sender: Option<MAsyncTx<Array<Connection>>>,
+pub(crate) struct Builder {
+    enable_datagram: bool,
+    enable_extended_connect: bool,
+    enable_webtransport: bool,
+    max_webtransport_sessions: u16,
 }
 
-impl ConnectionDispatcher {
-    pub fn new(
-        listener: quinn::Endpoint,
-        config: ListenerConfig,
-        logger: Option<Logger<LogSender>>,
-    ) -> Self {
+impl Builder {
+    pub(crate) fn new() -> Self {
         Self {
-            listener,
-            signal: None,
-            config,
-            logger,
-            workers: FuturesUnordered::new(),
-            sender: None,
+            enable_datagram: false,
+            enable_extended_connect: false,
+            enable_webtransport: false,
+            max_webtransport_sessions: 0,
         }
     }
 
-    async fn init(&mut self, receiver: MAsyncRx<Array<Connection>>) -> VetisResult<()> {
-        info!(&self.logger, "Initializing udp workers...");
-        let (shut_sender, shut_recv) = see::sync::channel(false);
-
-        for worker_num in 1..=self
-            .config
-            .workers()
-        {
-            info!(&self.logger, "Initializing udp worker: {}", worker_num);
-            let mut worker = UdpWorker::new(worker_num, self.logger.clone(), receiver.clone());
-
-            let shut_signal = shut_recv.clone();
-            let logger = self.logger.clone();
-            let worker_future = async move {
-                futures_util::select! {
-                    _ = shut_signal.changed().fuse() => {
-                        info!(logger, "Stopping udp worker {}...", worker.id());
-                        worker.stop().await
-                    },
-                    res = worker.run().fuse() => res
-                }
-            };
-
-            self.workers
-                .push(smol::spawn(worker_future));
-        }
-
-        self.signal = Some(shut_sender);
-
-        Ok(())
+    pub(crate) fn enable_datagram(mut self, enabled: bool) -> Self {
+        self.enable_datagram = enabled;
+        self
     }
 
-    async fn run(&mut self) -> VetisResult<()> {
-        let (dispatch_sender, dispatch_recv) = mpmc::bounded_async::<Connection>(
-            self.config
-                .workers(),
-        );
+    pub(crate) fn enable_extended_connect(mut self, enabled: bool) -> Self {
+        self.enable_extended_connect = enabled;
+        self
+    }
 
-        if let Err(e) = self
-            .init(dispatch_recv.clone())
-            .await
-        {
-            error!(self.logger, "Could not start workers: {}", e.to_string())
-        }
+    pub(crate) fn enable_webtransport(mut self, enabled: bool) -> Self {
+        self.enable_webtransport = enabled;
+        self
+    }
 
-        self.sender = Some(dispatch_sender);
+    pub(crate) fn max_webtransport_sessions(mut self, max: u16) -> Self {
+        self.max_webtransport_sessions = max;
+        self
+    }
 
-        while let Some(new_conn) = self
-            .listener
-            .accept()
-            .await
-        {
-            let conn = new_conn
-                .await
-                .map_err(|e| VetisError::worker(e.to_compact_string()))?;
+    async fn serve_raw(
+        &self,
+        request: Request<()>,
+        stream: RequestStream<h3_quinn::BidiStream<Bytes>, Bytes>,
+        service: &HttpService<Host>,
+        logger: Option<Logger<LogSender>>,
+    ) -> VetisResult<()> {
+        let (parts, _) = request.into_parts();
+        let body = HttpBody::server_bidi_stream(stream);
+        let request = http::Request::from_parts(parts, body);
 
-            if let Some(sender) = self.sender.as_ref()
-                && let Err(e) = sender
-                    .send(conn)
-                    .await
-            {
-                error!(self.logger, "Could not distribute connection: {}", e.to_string())
-            }
-        }
-
-        self.listener
-            .wait_idle()
+        let response = service
+            .call(request)
             .await;
 
+        if let Err(err) = response {
+            error!(logger, "Error serving connection: {:?}", err);
+            return Err(VetisError::udp(err.to_compact_string()));
+        }
+
         Ok(())
     }
 
-    pub async fn stop(mut self) -> VetisResult<()> {
-        if let Some(signal) = self.signal.take() {
-            let _ = signal.send(true);
+    async fn serve_http(
+        &self,
+        request: Request<()>,
+        stream: RequestStream<h3_quinn::BidiStream<Bytes>, Bytes>,
+        service: &HttpService<Host>,
+        logger: Option<Logger<LogSender>>,
+    ) -> VetisResult<()> {
+        let (mut send_stream, recv_stream) = stream.split();
+        let (parts, _) = request.into_parts();
+        let body = HttpBody::server_recv_stream(recv_stream);
+        let request = http::Request::from_parts(parts, body);
+
+        let response = service
+            .call(request)
+            .await;
+
+        if let Err(err) = response {
+            error!(logger, "Error serving connection: {:?}", err);
+            return Err(VetisError::tls(err.to_compact_string()));
         }
-        while let Some(handle) = self
-            .workers
-            .next()
-            .await
-        {
-            match handle {
+
+        if let Ok(response) = response {
+            let (parts, mut body) = response.into_parts();
+
+            let mut resp = http::Response::builder()
+                .status(parts.status)
+                .version(parts.version)
+                .extension(parts.extensions)
+                .body(())
+                .unwrap();
+
+            resp.headers_mut()
+                .extend(parts.headers);
+
+            match send_stream
+                .send_response(resp)
+                .await
+            {
                 Ok(_) => {
-                    info!(&self.logger, "UDP worker stopped successfully!");
+                    debug!(logger, "Response sent successfully!");
                 }
-                Err(e) => {
-                    error!(self.logger, "Internal error: {:?}", e);
+                Err(err) => {
+                    error!(logger, "Unable to send response: {:?}", err);
+                }
+            }
+
+            while let Some(buf) = body.next().await {
+                if let Ok(buf) = buf {
+                    if let Ok(bytes) = buf.into_data() {
+                        send_stream
+                            .send_data(bytes)
+                            .await
+                            .map_err(|e| VetisError::tls(e.to_compact_string()))?;
+                    }
+                }
+            }
+
+            send_stream
+                .finish()
+                .await
+                .map_err(|e| VetisError::tls(e.to_compact_string()))?;
+        }
+
+        Ok(())
+    }
+
+    async fn serve_connection(
+        &self,
+        conn: quinn::Connection,
+        service: HttpService<Host>,
+        logger: Option<Logger<LogSender>>,
+    ) -> VetisResult<()> {
+        let mut server_builder = server::builder();
+
+        let mut h3_conn = server_builder
+            .enable_datagram(true)
+            .enable_extended_connect(true)
+            .enable_webtransport(true)
+            .max_webtransport_sessions(1)
+            .build(QuinnConnection::new(conn))
+            .await
+            .map_err(|e| VetisError::tls(e.to_compact_string()))?;
+
+        while let Some(resolver) = h3_conn
+            .accept()
+            .await
+            .map_err(|e| VetisError::tls(e.to_compact_string()))?
+        {
+            if let Ok((req, stream)) = resolver
+                .resolve_request()
+                .await
+            {
+                let result = if req.method() == Method::CONNECT
+                    && req
+                        .extensions()
+                        .get::<Protocol>()
+                        == Some(&Protocol::WEB_TRANSPORT)
+                {
+                    self.serve_raw(req, stream, &service, logger.clone())
+                        .await
+                } else {
+                    self.serve_http(req, stream, &service, logger.clone())
+                        .await
+                };
+
+                if result.is_err() {
+                    continue;
                 }
             }
         }
-
         Ok(())
     }
 }

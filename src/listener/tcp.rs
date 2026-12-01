@@ -10,19 +10,17 @@ use rustls::server::Acceptor;
 use smol::{Task, net::TcpStream};
 use smol_hyper::rt::FuturesIo;
 use std::{hash::Hash, net::SocketAddr, sync::Arc};
+use tracing::{debug, error, info};
 use vetis::{
-    LogSender, VetisResult, debug, error,
+    VetisResult,
     errors::{ListenerError, VetisError},
-    info,
     listener::ListenerConfig,
-    log::Logger,
 };
 
 /// TCP listener
 pub struct TcpListener {
     config: ListenerConfig,
     inner: Option<smol::net::TcpListener>,
-    logger: Option<Logger<LogSender>>,
     handle: Option<Task<VetisResult<()>>>,
     connections: Arc<HashMap<SocketAddr, Task<VetisResult<()>>>>,
     signal: Option<see::sync::Sender<bool>>,
@@ -49,16 +47,6 @@ impl PartialEq for TcpListener {
                     .config
                     .interface()
     }
-
-    fn ne(&self, other: &Self) -> bool {
-        self.config.port() != other.config.port()
-            || self
-                .config
-                .interface()
-                != other
-                    .config
-                    .interface()
-    }
 }
 
 impl TcpListener {
@@ -72,14 +60,7 @@ impl TcpListener {
     ///
     /// * `Self` - A new `TcpListener` instance.
     pub fn new(config: ListenerConfig) -> Self {
-        Self {
-            config,
-            signal: None,
-            inner: None,
-            logger: None,
-            handle: None,
-            connections: HashMap::new().into(),
-        }
+        Self { config, signal: None, inner: None, handle: None, connections: HashMap::new().into() }
     }
 
     async fn accept(
@@ -99,10 +80,9 @@ impl TcpListener {
             .await
             .map_err(|e| VetisError::tcp(e.to_compact_string()))?;
 
-        let service = HttpService::new(hosts.clone(), client_addr, self.logger.clone());
+        let service = HttpService::new(hosts.clone(), client_addr);
         let is_tls = buf.starts_with(&[0x16, 0x03]);
         let handle = if is_tls {
-            let logger = self.logger.clone();
             let conns = self
                 .connections
                 .clone();
@@ -134,7 +114,7 @@ impl TcpListener {
                 let builder = auto::Builder::new(SmolExecutor::new());
                 futures_util::select! {
                     _ = shut_signal.changed().fuse() => {
-                        info!(logger, "Closing connection {}...", &client_addr);
+                        info!("Closing connection {}...", &client_addr);
                         Ok(())
                     }
                     res = builder.serve_connection_with_upgrades(FuturesIo::new(tls_stream), service).fuse() => {
@@ -144,7 +124,6 @@ impl TcpListener {
                 }
             })
         } else {
-            let logger = self.logger.clone();
             let conns = self
                 .connections
                 .clone();
@@ -153,7 +132,7 @@ impl TcpListener {
                 let builder = auto::Builder::new(SmolExecutor::new());
                 futures_util::select! {
                     _ = shut_signal.changed().fuse() => {
-                        info!(logger, "Closing connection {}...", client_addr);
+                        info!("Closing connection {}...", client_addr);
                         Ok(())
                     }
                     res = builder.serve_connection_with_upgrades(FuturesIo::new(peekable), service).fuse() => {
@@ -174,11 +153,6 @@ impl TcpListener {
 
 impl vetis::listener::Listener for TcpListener {
     type RuntimeHost = Host;
-    type Logger = Logger<LogSender>;
-
-    fn logger(&mut self, logger: Self::Logger) {
-        self.logger = Some(logger);
-    }
 
     async fn reserve_port(&mut self) -> VetisResult<()> {
         if self.config.port() == 0 {
@@ -189,14 +163,15 @@ impl vetis::listener::Listener for TcpListener {
                 self.config.port(),
             ))
             .await
-            .map_err(|e| VetisError::Listener(ListenerError::Bind(e.to_compact_string())))?;
+            .map_err(|e| VetisError::listener(ListenerError::Bind(e.to_compact_string())))?;
 
             let local_addr = listener
                 .local_addr()
-                .map_err(|e| VetisError::Listener(ListenerError::Bind(e.to_compact_string())))?;
+                .map_err(|e| VetisError::listener(ListenerError::Bind(e.to_compact_string())))?;
 
-            self.config
-                .reassign_port(local_addr.port());
+            *self
+                .config
+                .port_mut() = local_addr.port();
 
             self.inner = Some(listener);
         }
@@ -204,9 +179,9 @@ impl vetis::listener::Listener for TcpListener {
         Ok(())
     }
 
-    fn reassign_port(&mut self, port: u16) {
+    fn port_mut(&mut self) -> &mut u16 {
         self.config
-            .reassign_port(port);
+            .port_mut()
     }
 
     fn config(&self) -> &ListenerConfig {
@@ -214,7 +189,7 @@ impl vetis::listener::Listener for TcpListener {
     }
 
     async fn listen(&mut self, hosts: VetisHosts<Self::RuntimeHost>) -> VetisResult<()> {
-        info!(&self.logger, "TCP listener started...");
+        info!("TCP listener started...");
         let addr = SocketAddr::new(
             *self
                 .config
@@ -237,7 +212,7 @@ impl vetis::listener::Listener for TcpListener {
                 .await;
 
             let Ok((tcp_stream, _)) = result else {
-                debug!(self.logger, "Cannot accept connection: {:?}", result.err());
+                debug!("Cannot accept connection: {:?}", result.err());
                 continue;
             };
 
@@ -255,9 +230,9 @@ impl vetis::listener::Listener for TcpListener {
             let _ = signal.send(true);
             if let Some(handle) = self.handle.take() {
                 match handle.await {
-                    Ok(_) => info!(&self.logger, "TCP Listener stopped successfully!"),
+                    Ok(_) => info!("TCP Listener stopped successfully!"),
                     Err(e) => {
-                        error!(self.logger, "Error while stopping listener: {}", e.to_string())
+                        error!("Error while stopping listener: {}", e.to_string())
                     }
                 }
             }

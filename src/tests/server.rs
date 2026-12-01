@@ -15,8 +15,6 @@ use macro_rules_attribute::apply;
 use rand::random_range;
 use smol_macros::test;
 use std::net::{IpAddr, Ipv4Addr};
-#[cfg(feature = "http3")]
-use vetis::listener::Listener as _;
 use vetis::{VetisServer, VetisTestResult, host::HostConfig, security::TlsConfig};
 use vetis_matchers::request::PathMatcherConfig;
 
