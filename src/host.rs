@@ -384,7 +384,7 @@ impl vetis::host::Host for Host {
                                     .await
                             }
                         }
-                        HookPhase::PostContent => {
+                        HookPhase::PostContent | HookPhase::Log => {
                             hook.handle(request, response)
                                 .await
                         }
