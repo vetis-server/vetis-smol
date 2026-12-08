@@ -31,11 +31,12 @@ default = [
   "rust-tls"
 ]
 
-rust-tls = ["futures-rustls", "rustls", "rustls-provider"]
+rust-tls = ["dep:futures-rustls", "dep:rustls", "rustls-provider"]
 
 rustls-provider = ["__rustls_awc_lc_rs"]
 __rustls_awc_lc_rs = ["futures-rustls/aws-lc-rs", "quinn/rustls-aws-lc-rs"]
-__rustls_ring = ["futures-rustls/ring", "quinn/rustls-ring"]
+__rustls_graviola = ["dep:futures-rustls", "dep:rustls-graviola"]
+__rustls_symcrypt = ["dep:futures-rustls", "dep:rustls-symcrypt"]
 
 http2 = [
   "hyper/http2",
@@ -56,18 +57,18 @@ http3 = [
 bytes = "1.12.2"
 cel = "0.16.1"
 compact_str = { version = "0.10.0", features = ["serde", "smallvec"] }
-futures-lite = { version = "2.6.1", default-features = false }
+futures-lite = { version = "2.7.0", default-features = false }
 futures-rustls = { version = "0.26.0", optional = true, default-features = false }
 futures-util = { version = "0.3.32", features = [ "async-await-macro" ] }
 h3 = { version = "0.0.8", optional = true, default-features = false }
 h3-quinn = { version = "0.0.10", optional = true, default-features = false }
 http = "1.5.0"
 http-body-util = { version = "0.1.5" }
-hyper = { version = "1.12.0", default-features = false, features = [
+hyper = { version = "1.13.1", default-features = false, features = [
   "http1",
   "server",
 ] }
-hyper-body-utils = { version = "0.1.19", default-features = false }
+hyper-body-utils = { version = "0.1.21", default-features = false }
 hyper-util = { version = "0.1.21", default-features = false, features = [
   "server",
   "http1",
@@ -76,7 +77,13 @@ papaya = "0.2.5"
 peekable = { version = "0.6.2", features = ["future"] }
 quinn = { version = "0.11.12", optional = true, default-features = false }
 rand = { version = "0.10.4", default-features = false }
-rustls = { version = "0.23.46", optional = true, default-features = false }
+rustls = { version = "0.23.48", optional = true, default-features = false, features = [
+  "hashbrown",
+  "tls12",
+  "prefer-post-quantum",
+] }
+rustls-graviola = { version = "0.4.6", optional = true }
+rustls-symcrypt = { version = "0.2.3", optional = true }
 see = "0.1.2"
 serde = "1.0.228"
 smol = { version = "2.0.2", default-features = false }
@@ -87,9 +94,9 @@ vetis = { path = "../vetis/vetis", default-features = false, features = ["multi-
 vetis-matchers = { path = "../vetis-matchers" }
 
 [dev-dependencies]
-caramelo = "0.1.5"
-deboa = { version = "0.1.5" }
-deboa-smol = { version = "0.1.4", default-features = false, features = [
+caramelo = "0.1.6"
+deboa = { version = "0.1.8" }
+deboa-smol = { version = "0.2.0", default-features = false, features = [
   "http2",
   "http3",
   "rust-tls",
@@ -100,7 +107,7 @@ macro_rules_attribute = { version = "0.2.2", default-features = false }
 smol = { version = "2.0.2", default-features = false }
 smol-hyper = { version = "0.1.1", default-features = false }
 smol-macros = { version = "0.1.1", default-features = false }
-vetis-macros = { path = "../vetis/vetis-macros"  }
+vetis-macros = { path = "../vetis-macros"  }
 
 # [patch.crates-io]
 # vetis = { path = "../vetis/vetis" }
