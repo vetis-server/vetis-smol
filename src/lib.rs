@@ -1,7 +1,5 @@
 #![doc = include_str!("../README.md")]
 #![deny(missing_docs)]
-#[cfg(feature = "__rustls_ring")]
-compile_error!("ring is deprecated, please use another crypto provider");
 #[cfg(all(any(feature = "http2", feature = "http3"), not(feature = "rust-tls")))]
 compile_error!("http2 and http3 requires rust-tls!");
 #[cfg(all(

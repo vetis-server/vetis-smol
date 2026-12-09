@@ -116,6 +116,14 @@ impl vetis::listener::Listener for Listener {
         }
     }
 
+    fn state(&self) -> &vetis::listener::ListenerState {
+        match self {
+            Listener::Tcp(tcp_listener) => tcp_listener.state(),
+            #[cfg(feature = "http3")]
+            Listener::Udp(udp_listener) => udp_listener.state(),
+        }
+    }
+
     fn port_mut(&mut self) -> &mut u16 {
         match self {
             Listener::Tcp(tcp_listener) => tcp_listener.port_mut(),

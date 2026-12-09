@@ -32,8 +32,6 @@ impl TlsConfigResolver {
 
                 #[cfg(feature = "__rustls_awc_lc_rs")]
                 let provider = rustls::crypto::aws_lc_rs::default_provider();
-                #[cfg(feature = "__rustls_ring")]
-                let provider = rustls::crypto::ring::default_provider();
                 #[cfg(feature = "__rustls_graviola")]
                 let provider = rustls_graviola::default_provider();
                 #[cfg(feature = "__rustls_symcrypt")]
