@@ -16,7 +16,7 @@ rust-version = "1.86.0"
 unused_dependencies = "deny"
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tarpaulin)']}
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tarpaulin)'] }
 
 [package.metadata.cargo-machete]
 ignored = ["h3", "quinn"]
@@ -28,7 +28,7 @@ all-features = true
 default = [
   "http2",
   #"http3",
-  "rust-tls"
+  "rust-tls",
 ]
 
 rust-tls = ["dep:futures-rustls", "dep:rustls", "rustls-provider"]
@@ -38,12 +38,7 @@ __rustls_awc_lc_rs = ["futures-rustls/aws-lc-rs", "quinn/rustls-aws-lc-rs"]
 __rustls_graviola = ["dep:futures-rustls", "dep:rustls-graviola"]
 __rustls_symcrypt = ["dep:futures-rustls", "dep:rustls-symcrypt"]
 
-http2 = [
-  "hyper/http2",
-  "hyper/server",
-  "hyper-util/server",
-  "hyper-util/http2",
-]
+http2 = ["hyper/http2", "hyper/server", "hyper-util/server", "hyper-util/http2"]
 http3 = [
   "dep:h3",
   "dep:h3-quinn",
@@ -59,9 +54,9 @@ cel = "0.16.1"
 compact_str = { version = "0.10.0", features = ["serde", "smallvec"] }
 futures-lite = { version = "2.7.0", default-features = false }
 futures-rustls = { version = "0.26.0", optional = true, default-features = false }
-futures-util = { version = "0.3.32", features = [ "async-await-macro" ] }
-h3 = { version = "0.0.8", optional = true, default-features = false }
-h3-quinn = { version = "0.0.10", optional = true, default-features = false }
+futures-util = { version = "0.3.32", features = ["async-await-macro"] }
+h3 = { version = "0.0.9", optional = true, default-features = false }
+h3-quinn = { version = "0.0.12", optional = true, default-features = false }
 http = "1.5.0"
 http-body-util = { version = "0.1.5" }
 hyper = { version = "1.13.1", default-features = false, features = [
@@ -69,14 +64,14 @@ hyper = { version = "1.13.1", default-features = false, features = [
   "server",
 ] }
 hyper-body-utils = { version = "0.1.21", default-features = false }
-hyper-util = { version = "0.1.21", default-features = false, features = [
+hyper-util = { version = "0.1.22", default-features = false, features = [
   "server",
   "http1",
 ] }
 papaya = "0.2.5"
 peekable = { version = "0.6.2", features = ["future"] }
 quinn = { version = "0.11.12", optional = true, default-features = false }
-rand = { version = "0.10.4", default-features = false }
+rand = { version = "0.10.5", default-features = false }
 rustls = { version = "0.23.48", optional = true, default-features = false, features = [
   "hashbrown",
   "tls12",
@@ -90,7 +85,9 @@ smol = { version = "2.0.2", default-features = false }
 smol-hyper = { version = "0.1.1", default-features = false }
 tracing = "0.1.44"
 typetag = "0.2.22"
-vetis = { path = "../vetis/vetis", default-features = false, features = ["multi-threaded"] }
+vetis = { path = "../vetis/vetis", default-features = false, features = [
+  "multi-threaded",
+] }
 vetis-matchers = { path = "../vetis-matchers" }
 
 [dev-dependencies]
@@ -107,7 +104,7 @@ macro_rules_attribute = { version = "0.2.2", default-features = false }
 smol = { version = "2.0.2", default-features = false }
 smol-hyper = { version = "0.1.1", default-features = false }
 smol-macros = { version = "0.1.1", default-features = false }
-vetis-macros = { path = "../vetis-macros"  }
+vetis-macros = { path = "../vetis-macros" }
 
 # [patch.crates-io]
 # vetis = { path = "../vetis/vetis" }
