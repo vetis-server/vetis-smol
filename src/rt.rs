@@ -343,6 +343,10 @@ impl vetis::VetisServer for Vetis {
         &self.config
     }
 
+    fn config_mut(&mut self) -> &mut ServerConfig {
+        &mut self.config
+    }
+
     fn state(&self) -> &ServerState {
         &self.state
     }
