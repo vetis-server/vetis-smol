@@ -1,3 +1,5 @@
+use std::net::Ipv4Addr;
+
 use crate::{
     hook::{HandlerHookConfig, handler_fn},
     host::Host,
@@ -30,14 +32,19 @@ async fn test_handler() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut server = crate::Vetis::builder()
         .add_host(
-            create_host(create_hello_hook(), "localhost", port, CA_CERT, SERVER_CERT, SERVER_KEY)
-                .await?,
+            create_host(
+                create_hello_hook(),
+                "localhost",
+                port,
+                CA_CERT,
+                SERVER_CERT,
+                SERVER_KEY,
+            )
+            .await?,
         )
         .build();
 
-    server
-        .start()
-        .await?;
+    server.start().await?;
 
     let cert = smol::fs::read(CA_CERT).await?;
     let client = Client::builder()
@@ -53,9 +60,7 @@ async fn test_handler() -> Result<(), Box<dyn std::error::Error>> {
 
     assert_eq!(request.status(), StatusCode::OK);
 
-    server
-        .stop()
-        .await?;
+    server.stop().await?;
 
     Ok(())
 }
@@ -85,9 +90,7 @@ async fn test_missing_path() -> Result<(), Box<dyn std::error::Error>> {
     let original_request =
         Request::get(format!("https://localhost:{}/not-found", port)).body(HttpBody::empty())?;
     let request = vetis::Request::new(original_request);
-    let response = host
-        .route(request)
-        .await?;
+    let response = host.route(request).await?;
     let inner_response = response.into_inner();
     expect(inner_response.status()).to_be(eq(StatusCode::NOT_FOUND));
     Ok(())
@@ -95,9 +98,17 @@ async fn test_missing_path() -> Result<(), Box<dyn std::error::Error>> {
 
 #[apply(test)]
 async fn test_handler_path_matches_descendants() -> Result<(), Box<dyn std::error::Error>> {
-    let host_config =
-        create_host(create_hello_hook(), "localhost", 0, CA_CERT, SERVER_CERT, SERVER_KEY).await?;
-    let host = Host::new(host_config)?;
+    let host_config = create_host(
+        create_hello_hook(),
+        "localhost",
+        0,
+        CA_CERT,
+        SERVER_CERT,
+        SERVER_KEY,
+    )
+    .await?;
+    let mut host = Host::new(host_config)?;
+    host.init().await?;
     let original_request =
         Request::get("https://localhost:0/hello/child").body(HttpBody::empty())?;
     let response = host
@@ -112,16 +123,20 @@ async fn test_handler_path_matches_descendants() -> Result<(), Box<dyn std::erro
 #[apply(test)]
 async fn test_forbidden_traversal() -> Result<(), Box<dyn std::error::Error>> {
     let port = random_range(9000..=20000);
-    let host_config =
-        create_host(create_hello_hook(), "localhost", port, CA_CERT, SERVER_CERT, SERVER_KEY)
-            .await?;
+    let host_config = create_host(
+        create_hello_hook(),
+        "localhost",
+        port,
+        CA_CERT,
+        SERVER_CERT,
+        SERVER_KEY,
+    )
+    .await?;
     let host = Host::new(host_config)?;
     let original_request =
         Request::get(format!("https://localhost:{}/../hello", port)).body(HttpBody::empty())?;
     let request = vetis::Request::new(original_request);
-    let response = host
-        .route(request)
-        .await?;
+    let response = host.route(request).await?;
     let inner_response = response.into_inner();
     expect(inner_response.status()).to_be(eq(StatusCode::FORBIDDEN));
     Ok(())
@@ -154,13 +169,12 @@ async fn test_auth_error() -> Result<(), Box<dyn std::error::Error>> {
         SERVER_KEY,
     )
     .await?;
-    let host = Host::new(host_config)?;
+    let mut host = Host::new(host_config)?;
+    host.init().await?;
     let original_request =
         Request::get(format!("https://localhost:{}/hello", port)).body(HttpBody::empty())?;
     let request = vetis::Request::new(original_request);
-    let response = host
-        .route(request)
-        .await?;
+    let response = host.route(request).await?;
     let inner_response = response.into_inner();
     expect(inner_response.status()).to_be(eq(StatusCode::UNAUTHORIZED));
     Ok(())
@@ -193,13 +207,12 @@ async fn test_proxy_error() -> Result<(), Box<dyn std::error::Error>> {
         SERVER_KEY,
     )
     .await?;
-    let host = Host::new(host_config)?;
+    let mut host = Host::new(host_config)?;
+    host.init().await?;
     let original_request =
         Request::get(format!("https://localhost:{}/hello", port)).body(HttpBody::empty())?;
     let request = vetis::Request::new(original_request);
-    let response = host
-        .route(request)
-        .await?;
+    let response = host.route(request).await?;
     let inner_response = response.into_inner();
     expect(inner_response.status()).to_be(eq(StatusCode::BAD_GATEWAY));
     Ok(())
@@ -232,13 +245,12 @@ async fn test_content_error() -> Result<(), Box<dyn std::error::Error>> {
         SERVER_KEY,
     )
     .await?;
-    let host = Host::new(host_config)?;
+    let mut host = Host::new(host_config)?;
+    host.init().await?;
     let original_request =
         Request::get(format!("https://localhost:{}/hello", port)).body(HttpBody::empty())?;
     let request = vetis::Request::new(original_request);
-    let response = host
-        .route(request)
-        .await?;
+    let response = host.route(request).await?;
     let inner_response = response.into_inner();
     expect(inner_response.status()).to_be(eq(StatusCode::FORBIDDEN));
     Ok(())
@@ -271,7 +283,8 @@ async fn assert_content_error_status(
         SERVER_KEY,
     )
     .await?;
-    let host = Host::new(host_config)?;
+    let mut host = Host::new(host_config)?;
+    host.init().await?;
     let original_request = Request::get("https://localhost:0/hello").body(HttpBody::empty())?;
     let response = host
         .route(vetis::Request::new(original_request))
@@ -284,9 +297,10 @@ async fn assert_content_error_status(
 
 #[apply(test)]
 async fn test_content_error_status_mappings() -> Result<(), Box<dyn std::error::Error>> {
-    for (error, expected_status) in
-        [(RuntimeError::new("some message"), StatusCode::INTERNAL_SERVER_ERROR)]
-    {
+    for (error, expected_status) in [(
+        RuntimeError::new("some message"),
+        StatusCode::INTERNAL_SERVER_ERROR,
+    )] {
         assert_content_error_status(error, expected_status).await?;
     }
 
@@ -295,8 +309,15 @@ async fn test_content_error_status_mappings() -> Result<(), Box<dyn std::error::
 
 #[apply(test)]
 async fn test_status_page_uses_configured_file() -> Result<(), Box<dyn std::error::Error>> {
-    let host_config =
-        create_host(create_hello_hook(), "localhost", 0, CA_CERT, SERVER_CERT, SERVER_KEY).await?;
+    let host_config = create_host(
+        create_hello_hook(),
+        "localhost",
+        0,
+        CA_CERT,
+        SERVER_CERT,
+        SERVER_KEY,
+    )
+    .await?;
     let host = Host::new(host_config)?;
     let response = host
         .serve_status_page(
@@ -306,21 +327,21 @@ async fn test_status_page_uses_configured_file() -> Result<(), Box<dyn std::erro
         .into_inner();
 
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert!(
-        !response
-            .into_body()
-            .collect()
-            .await?
-            .to_bytes()
-            .is_empty()
-    );
+    assert!(!response.into_body().collect().await?.to_bytes().is_empty());
     Ok(())
 }
 
 #[apply(test)]
 async fn test_status_page_falls_back_to_reason() -> Result<(), Box<dyn std::error::Error>> {
-    let host_config =
-        create_host(create_hello_hook(), "localhost", 0, CA_CERT, SERVER_CERT, SERVER_KEY).await?;
+    let host_config = create_host(
+        create_hello_hook(),
+        "localhost",
+        0,
+        CA_CERT,
+        SERVER_CERT,
+        SERVER_KEY,
+    )
+    .await?;
     let host = Host::new(host_config)?;
     let response = host
         .serve_status_page(RuntimeError::new("some message"))
@@ -329,11 +350,7 @@ async fn test_status_page_falls_back_to_reason() -> Result<(), Box<dyn std::erro
 
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(
-        response
-            .into_body()
-            .collect()
-            .await?
-            .to_bytes(),
+        response.into_body().collect().await?.to_bytes(),
         "Internal Server Error"
     );
     Ok(())
@@ -344,6 +361,7 @@ async fn test_status_page_without_configuration() -> Result<(), Box<dyn std::err
     let host = crate::host::Host::new(
         HostConfig::builder()
             .hostname("localhost")
+            .add_bind_address(Ipv4Addr::LOCALHOST, 9001)
             .build()?,
     )?;
     let response = host

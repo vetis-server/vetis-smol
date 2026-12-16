@@ -21,11 +21,7 @@ use vetis_matchers::request::PathMatcherConfig;
 #[apply(test)]
 async fn test_no_https_error() -> VetisTestResult<()> {
     let ip4_root_hook = HandlerHookConfig::builder()
-        .matcher(
-            PathMatcherConfig::builder()
-                .add_path("/hello*")
-                .build()?,
-        )
+        .matcher(PathMatcherConfig::builder().add_path("/hello*").build()?)
         .handler(handler_fn(|_request| async move {
             let response = vetis::Response::builder()
                 .status(StatusCode::OK)
@@ -41,13 +37,9 @@ async fn test_no_https_error() -> VetisTestResult<()> {
         .add_hook(ip4_root_hook)
         .build()?;
 
-    let mut server = crate::Vetis::builder()
-        .add_host(localhost_config)
-        .build();
+    let mut server = crate::Vetis::builder().add_host(localhost_config).build();
 
-    server
-        .start()
-        .await?;
+    server.start().await?;
 
     let client = Client::default();
 
@@ -63,11 +55,7 @@ async fn test_no_https_error() -> VetisTestResult<()> {
 #[apply(test)]
 async fn test_http() -> VetisTestResult<()> {
     let ip4_root_path = HandlerHookConfig::builder()
-        .matcher(
-            PathMatcherConfig::builder()
-                .add_path("/hello*")
-                .build()?,
-        )
+        .matcher(PathMatcherConfig::builder().add_path("/hello*").build()?)
         .handler(handler_fn(|_request| async move {
             let response = vetis::Response::builder()
                 .status(StatusCode::OK)
@@ -85,13 +73,9 @@ async fn test_http() -> VetisTestResult<()> {
         .add_hook(ip4_root_path)
         .build()?;
 
-    let mut server = crate::Vetis::builder()
-        .add_host(localhost_config)
-        .build();
+    let mut server = crate::Vetis::builder().add_host(localhost_config).build();
 
-    server
-        .start()
-        .await?;
+    server.start().await?;
 
     let client = Client::default();
 
@@ -122,23 +106,20 @@ async fn test_http_redirects_to_tls_when_hsts_is_enabled() -> VetisTestResult<()
         .add_bind_address(Ipv4Addr::UNSPECIFIED, port)
         .add_hook(create_hello_hook())
         .build()?;
-    let mut server = crate::Vetis::builder()
-        .add_host(config)
-        .build();
+    let mut server = crate::Vetis::builder().add_host(config).build();
 
-    server
-        .start()
-        .await?;
+    server.start().await?;
 
     let response = request::get(format!("http://localhost:{port}/hello"))?
         .send_with(&Client::default())
         .await?;
 
     assert_eq!(response.status(), StatusCode::PERMANENT_REDIRECT);
-    assert_eq!(response.headers()["location"], format!("https://localhost:{port}/hello"));
-    server
-        .stop()
-        .await?;
+    assert_eq!(
+        response.headers()["location"],
+        format!("https://localhost:{port}/hello")
+    );
+    server.stop().await?;
     Ok(())
 }
 
@@ -152,28 +133,26 @@ async fn test_unknown_host() -> VetisTestResult<()> {
         .add_bind_address(Ipv4Addr::LOCALHOST, port)
         .add_hook(create_hello_hook())
         .build()?;
-    let mut server = crate::Vetis::builder()
-        .add_host(host)
-        .build();
+    let mut server = crate::Vetis::builder().add_host(host).build();
 
-    server
-        .start()
-        .await?;
+    server.start().await?;
 
     let response = request::get(format!("http://127.0.0.1:{port}/hello"))?
         .send_with(&Client::default())
         .await?;
 
     assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
-    server
-        .stop()
-        .await?;
+    server.stop().await?;
     Ok(())
 }
 
 #[apply(test)]
 async fn test_multiple_interfaces() -> VetisTestResult<()> {
-    let host = if cfg!(windows) { "localhost" } else { "ip6-localhost" };
+    let host = if cfg!(windows) {
+        "localhost"
+    } else {
+        "ip6-localhost"
+    };
 
     let ip4_security_config = TlsConfig::builder()
         .ca_file(CA_CERT)
@@ -182,11 +161,7 @@ async fn test_multiple_interfaces() -> VetisTestResult<()> {
         .build()?;
 
     let ip4_root_hook = HandlerHookConfig::builder()
-        .matcher(
-            PathMatcherConfig::builder()
-                .add_path("/hello*")
-                .build()?,
-        )
+        .matcher(PathMatcherConfig::builder().add_path("/hello*").build()?)
         .handler(handler_fn(|_request| async move {
             let response = vetis::Response::builder()
                 .status(StatusCode::OK)
@@ -199,12 +174,7 @@ async fn test_multiple_interfaces() -> VetisTestResult<()> {
         .hostname("localhost")
         .tls(ip4_security_config)
         .add_proto(default_protocol_version())
-        .add_bind_address(
-            "0.0.0.0"
-                .parse::<IpAddr>()
-                .unwrap(),
-            65000,
-        )
+        .add_bind_address("0.0.0.0".parse::<IpAddr>().unwrap(), 65000)
         .add_hook(ip4_root_hook)
         .build()?;
 
@@ -223,11 +193,7 @@ async fn test_multiple_interfaces() -> VetisTestResult<()> {
         .build()?;
 
     let ip6_root_hook = HandlerHookConfig::builder()
-        .matcher(
-            PathMatcherConfig::builder()
-                .add_path("/hello*")
-                .build()?,
-        )
+        .matcher(PathMatcherConfig::builder().add_path("/hello*").build()?)
         .handler(handler_fn(|_request| async move {
             let response = vetis::Response::builder()
                 .status(StatusCode::OK)
@@ -240,11 +206,7 @@ async fn test_multiple_interfaces() -> VetisTestResult<()> {
         .hostname(host)
         .tls(ip6_security_config)
         .add_proto(default_protocol_version())
-        .add_bind_address(
-            "::".parse::<IpAddr>()
-                .unwrap(),
-            65001,
-        )
+        .add_bind_address("::".parse::<IpAddr>().unwrap(), 65001)
         .add_hook(ip6_root_hook)
         .build()?;
 
@@ -253,9 +215,7 @@ async fn test_multiple_interfaces() -> VetisTestResult<()> {
         .add_host(ip6_localhost_config)
         .build();
 
-    server
-        .start()
-        .await?;
+    server.start().await?;
 
     let cert = smol::fs::read(CA_CERT.to_string()).await?;
     let client = Client::builder()
@@ -270,23 +230,14 @@ async fn test_multiple_interfaces() -> VetisTestResult<()> {
         .await?;
 
     assert_eq!(request.status(), StatusCode::OK);
-    assert_eq!(
-        request
-            .text()
-            .await?,
-        "Hello from ipv4"
-    );
+    assert_eq!(request.text().await?, "Hello from ipv4");
 
     let cert = smol::fs::read(CA_CERT.to_string()).await?;
     let client = Client::builder()
         .certificate(DeboaCertificate::from_slice(&cert, ContentEncoding::DER))
         .protos(vec![default_protocol_version()])
         .prior_knowledge(true)
-        .bind_addr(
-            "::1"
-                .parse()
-                .unwrap(),
-        )
+        .bind_addr("::1".parse().unwrap())
         .build();
 
     let request = deboa::request::get(format!("https://{}:65001/hello", host))?
@@ -295,16 +246,9 @@ async fn test_multiple_interfaces() -> VetisTestResult<()> {
         .await?;
 
     assert_eq!(request.status(), StatusCode::OK);
-    assert_eq!(
-        request
-            .text()
-            .await?,
-        "Hello from ipv6"
-    );
+    assert_eq!(request.text().await?, "Hello from ipv6");
 
-    server
-        .stop()
-        .await?;
+    server.stop().await?;
 
     Ok(())
 }

@@ -36,9 +36,7 @@ async fn create_test_hosts() -> VetisTestResult<VetisHosts<Host>> {
     let host = Host::new(host_config)?;
 
     let hosts = papaya::HashMap::new();
-    hosts
-        .pin_owned()
-        .insert("localhost".into(), host.into());
+    hosts.pin_owned().insert("localhost".into(), host.into());
 
     Ok(VetisHosts::new(hosts))
 }
@@ -63,9 +61,7 @@ async fn create_test_hosts_no_security() -> VetisTestResult<VetisHosts<Host>> {
     let host = Host::new(host_config)?;
 
     let hosts = papaya::HashMap::new();
-    hosts
-        .pin_owned()
-        .insert("localhost".into(), host.into());
+    hosts.pin_owned().insert("localhost".into(), host.into());
     Ok(VetisHosts::new(hosts))
 }
 
@@ -97,9 +93,7 @@ async fn create_test_hosts_invalid_key() -> VetisTestResult<VetisHosts<Host>> {
     let host = Host::new(host_config)?;
 
     let hosts = papaya::HashMap::new();
-    hosts
-        .pin()
-        .insert("localhost".into(), host.into());
+    hosts.pin().insert("localhost".into(), host.into());
     Ok(VetisHosts::new(hosts))
 }
 
