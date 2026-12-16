@@ -1,8 +1,9 @@
 use crate::host::Host;
 use compact_str::ToCompactString;
 use rustls::{
-    ServerConfig,
+    RootCertStore, ServerConfig,
     pki_types::{CertificateDer, PrivateKeyDer},
+    server::WebPkiClientVerifier,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -22,7 +23,7 @@ pub(crate) struct TlsConfigResolver {
 impl TlsConfigResolver {
     pub(crate) fn create_tls_config(hosts: VetisHosts<Host>) -> Result<Self, VetisError> {
         let hosts = hosts.clone();
-        let mut sni_tls_config_map = HashMap::new();
+        let mut hosts_tls_config = HashMap::new();
         for (hostname, host) in hosts.pin_owned().iter() {
             if let Some(tls) = host.tls() {
                 let mut alpns: HashSet<Vec<u8>> = HashSet::new();
@@ -42,11 +43,12 @@ impl TlsConfigResolver {
                 let key = tls.key();
 
                 let cert = CertificateDer::from(cert.to_vec());
-                let mut chain = vec![cert];
-                if let Some(ca_cert) = tls.ca() {
-                    let ca_cert = CertificateDer::from(ca_cert.to_vec());
-                    chain.push(ca_cert);
-                }
+                let Some(ca_cert) = tls.ca() else {
+                    return Err(VetisError::tls("Missing CA certificate!"));
+                };
+
+                let ca_cert = CertificateDer::from(ca_cert.to_vec());
+                let chain = vec![cert, ca_cert.clone()];
 
                 let key = PrivateKeyDer::try_from(key.to_vec())
                     .map_err(|_| VetisError::tls("Failed to parse private key"))?;
@@ -57,22 +59,31 @@ impl TlsConfigResolver {
 
                 alpns.extend(tls.supported_alpns().iter().map(From::<&Alpn>::from));
 
-                // TODO: Add client verification (mTLS)
+                let mut tls_config = if tls.client_auth() {
+                    let mut roots = RootCertStore::empty();
+                    roots.add_parsable_certificates(vec![ca_cert]);
+                    let client_verifier = WebPkiClientVerifier::builder(Arc::new(roots))
+                        .build()
+                        .map_err(|e| VetisError::Tls(e.to_compact_string()))?;
 
-                let mut tls_config = builder
-                    .with_no_client_auth()
-                    .with_single_cert(chain, key)
-                    .map_err(|e| VetisError::Tls(e.to_compact_string()))?;
+                    builder
+                        .with_client_cert_verifier(client_verifier)
+                        .with_single_cert(chain, key)
+                        .map_err(|e| VetisError::Tls(e.to_compact_string()))?
+                } else {
+                    builder
+                        .with_no_client_auth()
+                        .with_single_cert(chain, key)
+                        .map_err(|e| VetisError::Tls(e.to_compact_string()))?
+                };
 
                 tls_config.max_early_data_size = 0;
                 tls_config.alpn_protocols = Vec::from_iter(alpns);
 
-                sni_tls_config_map.insert(hostname.to_compact_string(), tls_config.into());
+                hosts_tls_config.insert(hostname.to_compact_string(), tls_config.into());
             }
         }
 
-        Ok(Self {
-            hosts_tls_config: sni_tls_config_map,
-        })
+        Ok(Self { hosts_tls_config })
     }
 }
