@@ -1,8 +1,6 @@
 use crate::{
-    host::{
-        Host,
-        path::{HandlerFn, HandlerPath},
-    },
+    hook::{HandlerFn, HandlerHookConfig},
+    host::Host,
     service::quic::HttpService,
 };
 use http::StatusCode;
@@ -11,32 +9,34 @@ use hyper_body_utils::HttpBody;
 use macro_rules_attribute::apply;
 use smol_macros::test;
 use std::{net::SocketAddr, sync::Arc};
-use vetis::{VetisHosts, errors::VetisError, host::HostConfig};
+use vetis::{
+    VetisHosts,
+    errors::{HostError, RuntimeError, VetisError},
+    host::{Host as _, HostConfig},
+};
+use vetis_matchers::request::PathMatcherConfig;
 
 async fn create_service(
     handler: HandlerFn,
     default_headers: &[(&str, &str)],
 ) -> Result<HttpService<Host>, Box<dyn std::error::Error>> {
-    let mut config = HostConfig::builder().hostname("localhost");
-    for (name, value) in default_headers {
-        config = config.header(name, value);
-    }
-    let mut host = Host::new(config.build()?).await?;
-    host.add_path(
-        HandlerPath::builder()
-            .uri("/ok")
+    let mut host_config = HostConfig::builder().hostname("localhost").add_hook(
+        HandlerHookConfig::builder()
+            .matcher(PathMatcherConfig::builder().add_path("/ok*").build()?)
             .handler(handler)
             .build()?,
     );
+    for (name, value) in default_headers {
+        host_config = host_config.add_default_header(name, value);
+    }
 
+    let mut host = Host::new(host_config.build()?)?;
+    host.init().await;
     let hosts = papaya::HashMap::new();
-    hosts
-        .pin_owned()
-        .insert("localhost".into(), Arc::new(host));
+    hosts.pin_owned().insert("localhost".into(), Arc::new(host));
     Ok(HttpService::new(
         VetisHosts::new(hosts.into()),
         SocketAddr::from(([127, 0, 0, 1], 12345)),
-        None,
     ))
 }
 
@@ -76,12 +76,12 @@ async fn http_service_returns_bad_request_for_unknown_host() {
 
 #[apply(test)]
 async fn http_service_maps_handler_errors_to_internal_server_error() {
-    let handler = crate::tests::handler_fn(|_request, _context| async move {
-        Err(VetisError::Worker("handler failed".into()))
+    let handler = crate::tests::handler_fn(|_request| async move {
+        Err(VetisError::host(HostError::Runtime(RuntimeError::new(
+            "handler failed",
+        ))))
     });
-    let service = create_service(handler, &[])
-        .await
-        .unwrap();
+    let service = create_service(handler, &[]).await.unwrap();
     let request = http::Request::builder()
         .uri("http://localhost/ok")
         .body(HttpBody::empty())
@@ -98,7 +98,11 @@ async fn http_service_maps_handler_errors_to_internal_server_error() {
 async fn http_service_skips_invalid_default_headers() {
     let service = create_service(
         crate::tests::create_hello_handler(),
-        &[("x-good", "accepted"), ("bad header", "invalid name"), ("x-bad", "invalid\nvalue")],
+        &[
+            ("x-good", "accepted"),
+            ("bad header", "invalid name"),
+            ("x-bad", "invalid\nvalue"),
+        ],
     )
     .await
     .unwrap();
@@ -113,14 +117,6 @@ async fn http_service_skips_invalid_default_headers() {
 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["x-good"], "accepted");
-    assert!(
-        !response
-            .headers()
-            .contains_key("bad header")
-    );
-    assert!(
-        !response
-            .headers()
-            .contains_key("x-bad")
-    );
+    assert!(!response.headers().contains_key("bad header"));
+    assert!(!response.headers().contains_key("x-bad"));
 }
