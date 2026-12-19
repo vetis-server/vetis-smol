@@ -104,14 +104,6 @@ async fn build_tls(tls_config: &TlsConfig, root_dir: Option<&PathBuf>) -> VetisR
 
 impl Host {
     /// Create a new host
-    ///
-    /// # Arguments
-    ///
-    /// * `config` - A `HostConfig` instance containing the host configuration.
-    ///
-    /// # Returns
-    ///
-    /// * `VetisResult<Self>` - A new `Host` instance.
     pub fn new(config: HostConfig) -> VetisResult<Self> {
         let mut env = Env::stdlib();
         env.set_options(
@@ -133,10 +125,6 @@ impl Host {
     }
 
     /// Add a hook to the host
-    ///
-    /// # Arguments
-    ///
-    /// * `hook` - A `Hook` instance containing the path configuration.
     pub fn add_hook<H>(&mut self, mut hook: H)
     where
         H: VetisHook + 'static,
@@ -166,15 +154,6 @@ impl Host {
     }
 
     /// Log a request and response
-    ///
-    /// # Arguments
-    ///
-    /// * `request` - Incoming request.
-    /// * `response` - Response of request received.
-    ///
-    /// # Returns
-    ///
-    /// * `VetisResult<()>` - Unit, if successful.
     pub async fn log(&self, request: &Request, response: &Response) -> VetisResult<()> {
         error_span!(
             "request",
@@ -306,15 +285,6 @@ impl vetis::host::Host for Host {
     }
 
     /// Route request to the appropriate handler
-    ///
-    /// # Arguments
-    ///
-    /// * `request` - A `Request` instance containing the request information.
-    ///
-    /// # Returns
-    ///
-    /// * `VetisFutureResult<'a, Response>` - A pinned box containing the future
-    ///   that will resolve to a `Result<Response, VetisError>`.
     fn route<'a>(&'a self, mut request: Request) -> VetisFutureResult<'a, Response> {
         let uri_path: String = request.uri().path().into();
 

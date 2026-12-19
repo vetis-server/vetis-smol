@@ -84,7 +84,7 @@ impl TcpListener {
                     .await
                     .map_err(|e| VetisError::tls(e.to_compact_string()))?;
                 let client_hello = start_handshake.client_hello();
-                let sni = client_hello.server_name().unwrap_or("://example.com");
+                let sni = client_hello.server_name().unwrap_or("example.com");
 
                 let server_config: Arc<rustls::ServerConfig> =
                     if let Some(config) = tls_config_resolver.hosts_tls_config.get(sni) {
@@ -101,7 +101,7 @@ impl TcpListener {
                 let builder = auto::Builder::new(SmolExecutor::new());
                 futures_util::select! {
                     _ = shut_signal.changed().fuse() => {
-                        info!("Closing connection {}...", &client_addr);
+                        info!(target: "server", "Closing connection {}...", &client_addr);
                         Ok(())
                     }
                     res = builder.serve_connection_with_upgrades(FuturesIo::new(tls_stream), service).fuse() => {
@@ -117,7 +117,7 @@ impl TcpListener {
                 let builder = auto::Builder::new(SmolExecutor::new());
                 futures_util::select! {
                     _ = shut_signal.changed().fuse() => {
-                        info!("Closing connection {}...", client_addr);
+                        info!(target: "server", "Closing connection {}...", client_addr);
                         Ok(())
                     }
                     res = builder.serve_connection_with_upgrades(FuturesIo::new(peekable), service).fuse() => {
@@ -171,7 +171,7 @@ impl vetis::listener::Listener for TcpListener {
     }
 
     async fn listen(&mut self, hosts: VetisHosts<Self::RuntimeHost>) -> VetisResult<()> {
-        info!("TCP listener started...");
+        info!(target: "server", "TCP listener started...");
 
         self.state = ListenerState::Starting;
 
@@ -193,7 +193,7 @@ impl vetis::listener::Listener for TcpListener {
             let result = listener.accept().await;
 
             let Ok((tcp_stream, _)) = result else {
-                debug!("Cannot accept connection: {:?}", result.err());
+                debug!(target: "server", "Cannot accept connection: {:?}", result.err());
                 continue;
             };
 
@@ -218,9 +218,9 @@ impl vetis::listener::Listener for TcpListener {
             let _ = signal.send(true);
             if let Some(handle) = self.handle.take() {
                 match handle.await {
-                    Ok(_) => info!("TCP Listener stopped successfully!"),
+                    Ok(_) => info!(target: "server", "TCP Listener stopped successfully!"),
                     Err(e) => {
-                        error!("Error while stopping listener: {}", e.to_string())
+                        error!(target: "server", "Error while stopping listener: {}", e.to_string())
                     }
                 }
             }
