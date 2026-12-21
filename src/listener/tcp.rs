@@ -84,7 +84,9 @@ impl TcpListener {
                     .await
                     .map_err(|e| VetisError::tls(e.to_compact_string()))?;
                 let client_hello = start_handshake.client_hello();
-                let sni = client_hello.server_name().unwrap_or("example.com");
+                let Some(sni) = client_hello.server_name() else {
+                    return Err(VetisError::tls("Invalid hostname"));
+                };
 
                 let server_config: Arc<rustls::ServerConfig> =
                     if let Some(config) = tls_config_resolver.hosts_tls_config.get(sni) {
@@ -190,6 +192,10 @@ impl vetis::listener::Listener for TcpListener {
         self.state = ListenerState::Running;
 
         loop {
+            if self.state == ListenerState::ShuttingDown {
+                break;
+            }
+
             let result = listener.accept().await;
 
             let Ok((tcp_stream, _)) = result else {
@@ -209,6 +215,10 @@ impl vetis::listener::Listener for TcpListener {
             )
             .await?;
         }
+
+        self.connections.pin().clear();
+
+        Ok(())
     }
 
     async fn stop(mut self) -> VetisResult<()> {
