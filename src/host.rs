@@ -13,7 +13,6 @@ use hyper_body_utils::HttpBody;
 use smol::fs::{self, File};
 use std::{path::PathBuf, sync::Arc};
 use tracing::{debug, error_span};
-use urlencoding::decode;
 use vetis::{
     Request, Response, VetisCache, VetisFutureResult, VetisHook, VetisHooks, VetisResult,
     errors::{ConfigError, HostError, RuntimeError, VetisError},
@@ -181,18 +180,6 @@ impl Host {
         self.hooks.sort_by_key(|hook| hook.phase());
     }
 
-    fn check_uri<'a>(&'a self, uri: &'a str) -> VetisResult<bool> {
-        let uri = decode(uri).map_err(|e| VetisError::hook(e.to_compact_string()))?;
-        #[cfg(target_os = "windows")]
-        {
-            Ok(uri.contains("\\.\\") || uri.contains("\\..\\") || uri.contains("..\\/"))
-        }
-        #[cfg(not(target_family = "windows"))]
-        {
-            Ok(uri.contains("/./") || uri.contains("/../") || uri.contains(".."))
-        }
-    }
-
     /// Log a request and response
     pub async fn log(&self, request: &Request, response: &Response) -> VetisResult<()> {
         error_span!(
@@ -330,7 +317,7 @@ impl vetis::host::Host for Host {
 
         let mut response = None;
         let future = async move {
-            if self.check_uri(&uri_path)? {
+            if vetis_util::uri::check_uri(&uri_path)? {
                 debug!("Invalid access!");
                 return self
                     .serve_status_page(
