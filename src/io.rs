@@ -1,11 +1,7 @@
 use bytes::Bytes;
 use futures_lite::io::AsyncRead;
 use futures_util::Stream;
-use std::{
-    io::{Error, ErrorKind},
-    pin::pin,
-    task::Poll,
-};
+use std::{io::Error, pin::pin, task::Poll};
 
 const BUF_SIZE: usize = 8192;
 
@@ -43,7 +39,7 @@ where
                 buf.truncate(n);
                 Poll::Ready(Some(Ok(buf.into())))
             }
-            Poll::Ready(Err(e)) => Poll::Ready(Some(Err(Error::new(ErrorKind::Other, e)))),
+            Poll::Ready(Err(e)) => Poll::Ready(Some(Err(Error::other(e)))),
             Poll::Pending => Poll::Pending,
         }
     }
